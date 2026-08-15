@@ -1,0 +1,53 @@
+name: timely
+description: "A personal editable timetable Flutter app."
+
+publish_to: 'none' 
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  flutter_local_notifications: ^21.0.0
+  timezone: ^0.11.0    
+
+  cupertino_icons: ^1.0.8
+
+  table_calendar: ^3.2.0
+
+  # State Management
+  provider: ^6.1.2
+
+  # Local Storage
+  shared_preferences: ^2.2.2
+
+  # Date Formatting
+  intl: ^0.20.2
+
+  # Unique ID generator
+  uuid: ^4.3.3
+
+  linked_scroll_controller: ^0.2.0
+
+  # Replaces flutter_native_timezone, which is unmaintained and throws
+  # MissingPluginException on newer Flutter/Android toolchains.
+  flutter_timezone: ^5.1.0
+
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: ^0.14.4
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon.png"

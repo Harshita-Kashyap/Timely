@@ -32,8 +32,29 @@ class ManageTimetableScreen extends StatelessWidget {
             _EmptyHint(text: "None added yet")
           else
             ...provider.subjects.map((subject) {
-              final occurrences =
-                  provider.lectures.where((l) => l.subjectId == subject.id).length;
+              final subjectLectures =
+                  provider.lectures.where((l) => l.subjectId == subject.id);
+              final occurrences = subjectLectures.length;
+              final theoryCount = subjectLectures
+                  .where((l) => l.occurrenceType == LectureType.lecture)
+                  .length;
+              final labCount = subjectLectures
+                  .where((l) => l.occurrenceType == LectureType.lab)
+                  .length;
+
+              final String typeSummary;
+              switch (subject.subjectType) {
+                case SubjectType.theory:
+                  typeSummary = "Theory · $occurrences×/week";
+                  break;
+                case SubjectType.practical:
+                  typeSummary = "Practical · $occurrences×/week";
+                  break;
+                case SubjectType.both:
+                  typeSummary = "Theory $theoryCount× · Lab $labCount×/week";
+                  break;
+              }
+
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
@@ -44,9 +65,8 @@ class ManageTimetableScreen extends StatelessWidget {
                   title: Text(subject.name),
                   subtitle: Text(
                     [
-                      subject.type == LectureType.lab ? "Lab" : "Lecture",
+                      typeSummary,
                       if (subject.section != null) subject.section!,
-                      "$occurrences×/week",
                     ].join(' · '),
                   ),
                   trailing: const Icon(Icons.chevron_right),
@@ -181,7 +201,7 @@ class ManageTimetableScreen extends StatelessWidget {
       context: context,
       initialTime: const TimeOfDay(hour: 9, minute: 0),
     );
-    if (start == null) return;
+    if (start == null || !context.mounted) return;
 
     final end = await showTimePicker(
       context: context,
@@ -197,7 +217,7 @@ class ManageTimetableScreen extends StatelessWidget {
       context: context,
       initialTime: const TimeOfDay(hour: 12, minute: 0),
     );
-    if (start == null) return;
+    if (start == null || !context.mounted) return;
 
     final end = await showTimePicker(
       context: context,
@@ -214,7 +234,7 @@ class ManageTimetableScreen extends StatelessWidget {
     TimeSlot slot,
   ) async {
     final start = await showTimePicker(context: context, initialTime: slot.startTime);
-    if (start == null) return;
+    if (start == null || !context.mounted) return;
 
     final end = await showTimePicker(context: context, initialTime: slot.endTime);
     if (end == null) return;

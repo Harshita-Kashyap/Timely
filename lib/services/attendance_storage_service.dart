@@ -1,12 +1,6 @@
-import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../models/attendance_record.dart';
+import 'prefs_store.dart';
 
-/// Attendance gets its own storage key rather than folding into the main
-/// timetable blob — it grows over the whole semester while the timetable
-/// itself is mostly static, so keeping them separate means loading/saving
-/// one doesn't touch the other.
 class AttendanceStorageService {
   static const _key = 'timely_attendance_v1';
 
@@ -14,51 +8,37 @@ class AttendanceStorageService {
     List<AttendanceRecord> records, {
     required int reminderHour,
     required int reminderMinute,
-  }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final payload = {
-      'records': records.map((r) => r.toJson()).toList(),
-      'reminderHour': reminderHour,
-      'reminderMinute': reminderMinute,
-    };
-    await prefs.setString(_key, jsonEncode(payload));
-  }
+    double targetPercent = 75,
+  }) =>
+      PrefsStore.writeJson(_key, {
+        'records': records.map((r) => r.toJson()).toList(),
+        'reminderHour': reminderHour,
+        'reminderMinute': reminderMinute,
+        'targetPercent': targetPercent,
+      });
 
   static Future<AttendanceStorageResult> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
-    if (raw == null) {
-      return AttendanceStorageResult(records: [], reminderHour: 20, reminderMinute: 0);
-    }
-
-    try {
-      final decoded = jsonDecode(raw);
-
-      // Backward compatible with the very first version of this file,
-      // which stored a bare list instead of {records, reminderHour, ...}.
-      if (decoded is List) {
-        return AttendanceStorageResult(
-          records: decoded
-              .map((r) => AttendanceRecord.fromJson(r as Map<String, dynamic>))
-              .toList(),
-          reminderHour: 20,
-          reminderMinute: 0,
-        );
-      }
-
-      final Map<String, dynamic> json = decoded;
-      final records = (json['records'] as List)
-          .map((r) => AttendanceRecord.fromJson(r as Map<String, dynamic>))
-          .toList();
-
+    final decoded = await PrefsStore.readJson(_key);
+    if (decoded == null) return AttendanceStorageResult.empty();
+    // Oldest format: a bare list of records.
+    if (decoded is List) {
       return AttendanceStorageResult(
-        records: records,
-        reminderHour: json['reminderHour'] as int? ?? 20,
-        reminderMinute: json['reminderMinute'] as int? ?? 0,
+        records: PrefsStore.parseList(decoded, AttendanceRecord.fromJson),
+        reminderHour: 20,
+        reminderMinute: 0,
+        targetPercent: 75,
       );
-    } catch (e) {
-      return AttendanceStorageResult(records: [], reminderHour: 20, reminderMinute: 0);
     }
+    if (decoded is! Map) {
+      await PrefsStore.backupRaw(_key);
+      return AttendanceStorageResult.empty();
+    }
+    return AttendanceStorageResult(
+      records: PrefsStore.parseList(decoded['records'], AttendanceRecord.fromJson),
+      reminderHour: decoded['reminderHour'] as int? ?? 20,
+      reminderMinute: decoded['reminderMinute'] as int? ?? 0,
+      targetPercent: (decoded['targetPercent'] as num?)?.toDouble() ?? 75,
+    );
   }
 }
 
@@ -66,10 +46,13 @@ class AttendanceStorageResult {
   final List<AttendanceRecord> records;
   final int reminderHour;
   final int reminderMinute;
-
+  final double targetPercent;
   AttendanceStorageResult({
     required this.records,
     required this.reminderHour,
     required this.reminderMinute,
+    required this.targetPercent,
   });
+  factory AttendanceStorageResult.empty() => AttendanceStorageResult(
+      records: [], reminderHour: 20, reminderMinute: 0, targetPercent: 75);
 }

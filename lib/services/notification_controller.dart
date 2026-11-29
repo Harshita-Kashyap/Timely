@@ -1,115 +1,122 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
-
-import '../models/lecture.dart';
+import 'package:flutter/widgets.dart';
+import '../providers/holiday_provider.dart';
+import '../providers/override_provider.dart';
+import '../providers/settings_provider.dart';
 import '../providers/timetable_provider.dart';
+import '../utils/reminder_planner.dart';
+import 'notification_scheduler.dart';
 import 'notification_service.dart';
 
-/// Listens to [TimetableProvider] and keeps scheduled lecture reminders in
-/// sync, without the previous approach's "cancel everything, reschedule
-/// everything" behaviour on every single edit.
+/// Keeps lecture reminders in sync with the timetable and holidays.
 ///
-/// Only slots whose subject or timing actually changed are touched; slots
-/// that are untouched keep their original scheduled notification (and their
-/// original notification id), which avoids needless churn and possible
-/// duplicate/missed reminders around the cancel/reschedule window.
-class NotificationController {
-  final TimetableProvider provider;
-  final int reminderMinutesBefore;
+/// Re-plans (debounced) when either changes and whenever the app resumes,
+/// so the rolling window always covers the coming days.
+class NotificationController with WidgetsBindingObserver {
+  final TimetableProvider timetable;
+  final HolidayProvider holidays;
+  final OverrideProvider? overrides;
+  final SettingsProvider? settings;
+  final NotificationScheduler scheduler;
+  final int leadMinutes;
+  final int lookaheadDays;
+  final int maxItems;
 
-  NotificationController(
-    this.provider, {
-    this.reminderMinutesBefore = 10,
-  }) {
-    provider.addListener(_onProviderChanged);
-    // Schedule whatever the provider already holds (e.g. after loading
-    // persisted state on app start).
-    _reschedule();
+  NotificationController({
+    required this.timetable,
+    required this.holidays,
+    this.overrides,
+    this.settings,
+    NotificationScheduler? scheduler,
+    this.leadMinutes = 10,
+    this.lookaheadDays = 14,
+    this.maxItems = 400,
+  }) : scheduler = scheduler ?? const PlatformNotificationScheduler() {
+    timetable.addListener(_onChanged);
+    holidays.addListener(_onChanged);
+    overrides?.addListener(_onChanged);
+    settings?.addListener(_onChanged);
+    WidgetsBinding.instance.addObserver(this);
+    reschedule();
   }
 
-  /// key ("Monday_slot1") -> notification id assigned to that key.
-  final Map<String, int> _idsByKey = {};
-
-  /// key -> signature that was scheduled last time, so we can tell whether
-  /// a given day/slot's reminder is still up to date.
-  final Map<String, String> _signaturesByKey = {};
-
-  int _nextId = 0;
   Timer? _debounce;
+  String? _lastPlan;
+  bool _running = false;
+  bool _again = false;
 
-  void _onProviderChanged() {
-    // Multiple provider mutations often happen back-to-back (e.g. the
-    // setup wizard clearing+rebuilding slots). Debounce so we diff/schedule
-    // once against the settled state rather than on every intermediate one.
+  void _onChanged() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), _reschedule);
+    _debounce = Timer(const Duration(milliseconds: 500), reschedule);
   }
 
-  Future<void> _reschedule() async {
-    final current = provider.scheduledLectures;
-    final newKeys = <String>{};
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) reschedule();
+  }
 
-    for (final item in current) {
-      newKeys.add(item.key);
-      final previousSignature = _signaturesByKey[item.key];
-
-      if (previousSignature == item.signature) {
-        // Unchanged: leave the existing scheduled notification alone.
-        continue;
-      }
-
-      final id = _idsByKey.putIfAbsent(item.key, () => _nextId++);
-
-      final reminderTime = _subtractMinutes(
-        item.slot.startTime,
-        reminderMinutesBefore,
-      );
-
-      try {
-        await NotificationService.scheduleWeeklyNotification(
-          id: id,
-          title: 'Upcoming: ${item.subject.name}',
-          body: 'Starts at ${item.slot.formattedTime}',
-          weekday: _weekDayToDateTimeWeekday(item.day),
-          time: reminderTime,
+  Future<void> reschedule() async {
+    if (_running) {
+      _again = true;
+      return;
+    }
+    _running = true;
+    try {
+      do {
+        _again = false;
+        final plan = planLectureReminders(
+          lectures: timetable.scheduledLectures,
+          now: DateTime.now(),
+          isHoliday: (k) => holidays.isHoliday(k),
+          overrides: overrides?.all ?? const [],
+          subjectOf: timetable.getSubject,
+          slotOf: (id) {
+            for (final s in timetable.slots) {
+              if (s.id == id) return s;
+            }
+            return null;
+          },
+          leadMinutes: settings?.lectureLeadMinutes ?? leadMinutes,
+          endReminders: settings?.endOfClassReminder ?? false,
+          lookaheadDays: lookaheadDays,
+          maxItems: maxItems,
         );
-        _signaturesByKey[item.key] = item.signature;
-      } catch (e) {
-        // Scheduling can fail if exact-alarm permission was revoked, etc.
-        // Don't let one bad slot crash the rest of the reschedule pass.
-        debugPrint('NotificationController: failed to schedule $item: $e');
-      }
+        final signature = plan
+            .map((p) => '${p.at.millisecondsSinceEpoch}|${p.title}|${p.body}')
+            .join(';');
+        if (signature == _lastPlan) continue;
+
+        // Remove our previous reminders AND the old repeating weekly ones.
+        for (final id in await scheduler.pendingIds()) {
+          if (isLectureReminderId(id) || isLegacyLectureReminderId(id)) {
+            await scheduler.cancel(id);
+          }
+        }
+        for (var i = 0; i < plan.length; i++) {
+          await scheduler.scheduleOneTime(
+            id: lectureReminderBaseId + i,
+            title: plan[i].title,
+            body: plan[i].body,
+            at: plan[i].at,
+            payload: plan[i].payload,
+            channel: NotifChannel.lecture,
+          );
+        }
+        _lastPlan = signature;
+      } while (_again);
+    } catch (e) {
+      debugPrint('NotificationController: reschedule failed: $e');
+    } finally {
+      _running = false;
     }
-
-    // Anything previously scheduled that no longer exists (day/slot deleted,
-    // or the lecture on it was cleared) gets its notification cancelled and
-    // its bookkeeping removed.
-    final removedKeys =
-        _idsByKey.keys.where((k) => !newKeys.contains(k)).toList();
-    for (final key in removedKeys) {
-      final id = _idsByKey.remove(key);
-      _signaturesByKey.remove(key);
-      if (id != null) {
-        await NotificationService.cancel(id);
-      }
-    }
-  }
-
-  int _weekDayToDateTimeWeekday(WeekDay day) {
-    // WeekDay.monday.index == 0 in the model, but DateTime.weekday uses
-    // Monday == 1 .. Sunday == 7. Mixing these two conventions up is what
-    // made the old scheduling logic unreliable.
-    return day.index + 1;
-  }
-
-  TimeOfDay _subtractMinutes(TimeOfDay time, int minutes) {
-    final total = time.hour * 60 + time.minute - minutes;
-    final wrapped = ((total % (24 * 60)) + (24 * 60)) % (24 * 60);
-    return TimeOfDay(hour: wrapped ~/ 60, minute: wrapped % 60);
   }
 
   void dispose() {
     _debounce?.cancel();
-    provider.removeListener(_onProviderChanged);
+    timetable.removeListener(_onChanged);
+    holidays.removeListener(_onChanged);
+    overrides?.removeListener(_onChanged);
+    settings?.removeListener(_onChanged);
+    WidgetsBinding.instance.removeObserver(this);
   }
 }

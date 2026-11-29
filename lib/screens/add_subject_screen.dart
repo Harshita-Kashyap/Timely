@@ -3,10 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../models/lecture.dart';
 import '../models/subject.dart';
-import '../providers/attendance_provider.dart';
 import '../providers/timetable_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/cell_key.dart';
+import '../utils/subject_deletion.dart';
 import '../widgets/timetable_grid.dart';
 
 /// Two-step "subject-first" flow:
@@ -39,11 +39,20 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
   late final TextEditingController sectionController;
   late final TextEditingController roomController;
 
-  LectureType type = LectureType.lecture;
-  int targetPerWeek = 3;
+  SubjectType subjectType = SubjectType.theory;
+
+  /// Guide counts shown as sliders in step 1 and as a running counter in
+  /// step 2. Purely advisory (not persisted) — same as the original
+  /// single-count design, just split in two so a "Both" subject can guide
+  /// theory and lab placement separately.
+  int theoryTargetPerWeek = 3;
+  int labTargetPerWeek = 2;
   final _formKey = GlobalKey<FormState>();
 
-  late Set<String> selectedKeys;
+  /// Maps a `cellKey()` to the occurrence type placed there. For
+  /// theory-only/practical-only subjects every value is the same (the
+  /// subject's own type); only a `Both` subject has a genuine mix.
+  late Map<String, LectureType> selectedCells;
   final ScrollController _pickerScrollController = ScrollController();
 
   @override
@@ -54,17 +63,24 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
     nameController = TextEditingController(text: s?.name ?? '');
     sectionController = TextEditingController(text: s?.section ?? '');
     roomController = TextEditingController(text: s?.roomOrLabNo ?? '');
-    type = s?.type ?? LectureType.lecture;
+    subjectType = s?.subjectType ?? SubjectType.theory;
 
-    selectedKeys = {};
+    selectedCells = {};
     if (s != null) {
       final provider = Provider.of<TimetableProvider>(context, listen: false);
       for (final lecture in provider.lectures) {
         if (lecture.subjectId == s.id) {
-          selectedKeys.add(cellKey(lecture.day, lecture.slotId));
+          selectedCells[cellKey(lecture.day, lecture.slotId)] =
+              lecture.occurrenceType;
         }
       }
-      targetPerWeek = selectedKeys.isEmpty ? 3 : selectedKeys.length;
+      final theoryCount = selectedCells.values
+          .where((t) => t == LectureType.lecture)
+          .length;
+      final labCount =
+          selectedCells.values.where((t) => t == LectureType.lab).length;
+      theoryTargetPerWeek = theoryCount > 0 ? theoryCount : 3;
+      labTargetPerWeek = labCount > 0 ? labCount : 2;
     }
   }
 
@@ -117,11 +133,11 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
                   const SizedBox(width: AppSpace.md),
                   Expanded(
                     child: FilledButton(
-                      onPressed: selectedKeys.isEmpty
+                      onPressed: selectedCells.isEmpty
                           ? null
                           : () => _save(context, provider),
                       child: Text(
-                        "Save (${selectedKeys.length} selected)",
+                        "Save (${selectedCells.length} selected)",
                       ),
                     ),
                   ),
@@ -156,21 +172,26 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
             ),
             const SizedBox(height: AppSpace.lg),
 
-            SegmentedButton<LectureType>(
+            SegmentedButton<SubjectType>(
               segments: const [
                 ButtonSegment(
-                  value: LectureType.lecture,
-                  label: Text("Lecture"),
+                  value: SubjectType.theory,
+                  label: Text("Theory"),
                   icon: Icon(Icons.menu_book_outlined),
                 ),
                 ButtonSegment(
-                  value: LectureType.lab,
-                  label: Text("Lab"),
+                  value: SubjectType.practical,
+                  label: Text("Practical"),
                   icon: Icon(Icons.science_outlined),
                 ),
+                ButtonSegment(
+                  value: SubjectType.both,
+                  label: Text("Both"),
+                  icon: Icon(Icons.dashboard_customize_outlined),
+                ),
               ],
-              selected: {type},
-              onSelectionChanged: (s) => setState(() => type = s.first),
+              selected: {subjectType},
+              onSelectionChanged: (s) => setState(() => subjectType = s.first),
             ),
 
             if (isTeacher) ...[
@@ -189,18 +210,18 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
             TextFormField(
               controller: roomController,
               decoration: InputDecoration(
-                labelText: type == LectureType.lab
-                    ? "Lab number"
-                    : "Room number (optional)",
-                hintText: type == LectureType.lab ? "e.g. Lab 3" : "e.g. Room 204",
+                labelText: switch (subjectType) {
+                  SubjectType.practical => "Lab number",
+                  SubjectType.both => "Room / lab number (optional)",
+                  SubjectType.theory => "Room number (optional)",
+                },
+                hintText: subjectType == SubjectType.practical
+                    ? "e.g. Lab 3"
+                    : "e.g. Room 204",
               ),
             ),
 
             const SizedBox(height: AppSpace.xl),
-            Text(
-              "Classes per week: $targetPerWeek",
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
             Text(
               "Just a guide for the next step — you can select more or "
               "fewer cells if the real schedule is uneven.",
@@ -209,14 +230,19 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
                 color: Theme.of(context).colorScheme.outline,
               ),
             ),
-            Slider(
-              value: targetPerWeek.toDouble(),
-              min: 1,
-              max: 10,
-              divisions: 9,
-              label: '$targetPerWeek',
-              onChanged: (v) => setState(() => targetPerWeek = v.toInt()),
-            ),
+            const SizedBox(height: AppSpace.sm),
+            if (subjectType != SubjectType.practical)
+              _TargetSlider(
+                label: "Theory classes per week: $theoryTargetPerWeek",
+                value: theoryTargetPerWeek,
+                onChanged: (v) => setState(() => theoryTargetPerWeek = v),
+              ),
+            if (subjectType != SubjectType.theory)
+              _TargetSlider(
+                label: "Lab sessions per week: $labTargetPerWeek",
+                value: labTargetPerWeek,
+                onChanged: (v) => setState(() => labTargetPerWeek = v),
+              ),
           ],
         ),
       ),
@@ -231,6 +257,11 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
   /// ---------------- STEP 2: CELL PICKER ----------------
 
   Widget _buildPickerStep(BuildContext context, TimetableProvider provider) {
+    final isBoth = subjectType == SubjectType.both;
+    final theoryCount =
+        selectedCells.values.where((t) => t == LectureType.lecture).length;
+    final labCount = selectedCells.values.where((t) => t == LectureType.lab).length;
+
     return Column(
       children: [
         Padding(
@@ -241,7 +272,9 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
             children: [
               Expanded(
                 child: Text(
-                  "Tap every cell ${nameController.text.trim()} occurs in",
+                  isBoth
+                      ? "Tap each cell once for theory, twice for lab"
+                      : "Tap every cell ${nameController.text.trim()} occurs in",
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
@@ -255,7 +288,9 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  '${selectedKeys.length}/$targetPerWeek',
+                  isBoth
+                      ? 'T $theoryCount/$theoryTargetPerWeek · L $labCount/$labTargetPerWeek'
+                      : '${selectedCells.length}/${subjectType == SubjectType.practical ? labTargetPerWeek : theoryTargetPerWeek}',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     color: Theme.of(context).colorScheme.onPrimaryContainer,
@@ -271,15 +306,34 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
             child: TimetableGrid(
               provider: provider,
               verticalController: _pickerScrollController,
-              selectedKeys: selectedKeys,
+              selectedCells: selectedCells,
               editingSubjectId: widget.subject?.id,
               onCellTap: (day, slot) {
                 setState(() {
                   final key = cellKey(day, slot.id);
-                  if (selectedKeys.contains(key)) {
-                    selectedKeys.remove(key);
+
+                  if (!isBoth) {
+                    final fixedType = subjectType == SubjectType.practical
+                        ? LectureType.lab
+                        : LectureType.lecture;
+                    if (selectedCells.containsKey(key)) {
+                      selectedCells.remove(key);
+                    } else {
+                      selectedCells[key] = fixedType;
+                    }
+                    return;
+                  }
+
+                  // `Both`: cycle empty -> theory -> lab -> empty so a
+                  // single tap sequence can place either kind without a
+                  // separate mode switch.
+                  final current = selectedCells[key];
+                  if (current == null) {
+                    selectedCells[key] = LectureType.lecture;
+                  } else if (current == LectureType.lecture) {
+                    selectedCells[key] = LectureType.lab;
                   } else {
-                    selectedKeys.add(key);
+                    selectedCells.remove(key);
                   }
                 });
               },
@@ -300,7 +354,7 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
       provider.updateSubject(
         widget.subject!.id,
         name: nameController.text,
-        type: type,
+        subjectType: subjectType,
         section: sectionController.text,
         roomOrLabNo: roomController.text,
       );
@@ -308,13 +362,13 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
     } else {
       subject = provider.createSubject(
         name: nameController.text,
-        type: type,
+        subjectType: subjectType,
         section: sectionController.text,
         roomOrLabNo: roomController.text,
       );
     }
 
-    provider.setSubjectCells(subject.id, selectedKeys);
+    provider.setSubjectCells(subject.id, selectedCells);
     Navigator.pop(context);
   }
 
@@ -340,10 +394,40 @@ class _AddSubjectScreenState extends State<AddSubjectScreen> {
     );
 
     if (confirmed == true && context.mounted) {
-      provider.deleteSubject(widget.subject!.id);
-      Provider.of<AttendanceProvider>(context, listen: false)
-          .purgeSubject(widget.subject!.id);
+      deleteSubjectEverywhere(context, provider, widget.subject!.id);
       Navigator.pop(context);
     }
+  }
+}
+
+/// A labeled 1–10 slider, used twice on the details step (once for theory,
+/// once for lab) when a subject is "Both".
+class _TargetSlider extends StatelessWidget {
+  final String label;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  const _TargetSlider({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Slider(
+          value: value.toDouble(),
+          min: 1,
+          max: 10,
+          divisions: 9,
+          label: '$value',
+          onChanged: (v) => onChanged(v.toInt()),
+        ),
+      ],
+    );
   }
 }

@@ -1,13 +1,9 @@
-import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../models/lecture.dart';
 import '../models/timeslot.dart';
 import '../models/subject.dart';
+import '../utils/date_key.dart';
+import 'prefs_store.dart';
 
-/// Persists the whole timetable as one JSON blob under a single
-/// SharedPreferences key. The dataset is tiny (a handful of days/slots/
-/// subjects/lectures), so there is no real benefit to a database here.
 class StorageService {
   static const _key = 'timely_state_v2';
 
@@ -19,68 +15,55 @@ class StorageService {
     required List<Lecture> lectures,
     required bool isDarkMode,
     required bool isSetupComplete,
-  }) async {
-    final prefs = await SharedPreferences.getInstance();
+    DateTime? semesterStartDate,
+  }) =>
+      PrefsStore.writeJson(_key, {
+        'role': role.name,
+        'days': days.map((d) => d.name).toList(),
+        'slots': slots.map((s) => s.toJson()).toList(),
+        'subjects': subjects.map((s) => s.toJson()).toList(),
+        'lectures': lectures.map((l) => l.toJson()).toList(),
+        'isDarkMode': isDarkMode,
+        'isSetupComplete': isSetupComplete,
+        'semesterStartDate':
+            semesterStartDate == null ? null : dateKey(semesterStartDate),
+      });
 
-    final payload = {
-      'role': role.name,
-      'days': days.map((d) => d.name).toList(),
-      'slots': slots.map((s) => s.toJson()).toList(),
-      'subjects': subjects.map((s) => s.toJson()).toList(),
-      'lectures': lectures.map((l) => l.toJson()).toList(),
-      'isDarkMode': isDarkMode,
-      'isSetupComplete': isSetupComplete,
-    };
-
-    await prefs.setString(_key, jsonEncode(payload));
-  }
-
-  /// Returns null if nothing has been saved yet (first launch), or if the
-  /// old pre-Subject schema (`timely_state_v1`) is all that's on disk —
-  /// that shape can't be migrated meaningfully since it never stored a
-  /// role, so those users simply see the wizard again.
+  /// Returns null when nothing is stored OR the data is unreadable (in which
+  /// case the raw string has been copied to `timely_state_v2_corrupt_backup`).
+  /// Individual bad rows are skipped instead of discarding everything.
   static Future<StoredTimetable?> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
-    if (raw == null) return null;
-
-    try {
-      final Map<String, dynamic> json = jsonDecode(raw);
-
-      final days = (json['days'] as List)
-          .map((name) => WeekDay.values.firstWhere((e) => e.name == name))
-          .toList();
-
-      final slots = (json['slots'] as List)
-          .map((s) => TimeSlot.fromJson(s as Map<String, dynamic>))
-          .toList();
-
-      final subjects = (json['subjects'] as List? ?? [])
-          .map((s) => Subject.fromJson(s as Map<String, dynamic>))
-          .toList();
-
-      final lectures = (json['lectures'] as List)
-          .map((l) => Lecture.fromJson(l as Map<String, dynamic>))
-          .toList();
-
-      final role = UserRole.values.firstWhere(
-        (r) => r.name == json['role'],
-        orElse: () => UserRole.student,
-      );
-
-      return StoredTimetable(
-        role: role,
-        days: days,
-        slots: slots,
-        subjects: subjects,
-        lectures: lectures,
-        isDarkMode: json['isDarkMode'] as bool? ?? false,
-        isSetupComplete: json['isSetupComplete'] as bool? ?? false,
-      );
-    } catch (e) {
-      // Corrupt/old-format data shouldn't crash app start.
+    final decoded = await PrefsStore.readJson(_key);
+    if (decoded == null) return null;
+    if (decoded is! Map) {
+      await PrefsStore.backupRaw(_key);
       return null;
     }
+    final json = Map<String, dynamic>.from(decoded);
+    final days = <WeekDay>[];
+    for (final n in (json['days'] as List? ?? const [])) {
+      for (final d in WeekDay.values) {
+        if (d.name == n && !days.contains(d)) days.add(d);
+      }
+    }
+    DateTime? semesterStart;
+    try {
+      final s = json['semesterStartDate'];
+      if (s is String) semesterStart = DateTime.parse(s);
+    } catch (_) {}
+    return StoredTimetable(
+      role: UserRole.values.firstWhere(
+        (r) => r.name == json['role'],
+        orElse: () => UserRole.student,
+      ),
+      days: days,
+      slots: PrefsStore.parseList(json['slots'], TimeSlot.fromJson),
+      subjects: PrefsStore.parseList(json['subjects'], Subject.fromJson),
+      lectures: PrefsStore.parseList(json['lectures'], Lecture.fromJson),
+      isDarkMode: json['isDarkMode'] as bool? ?? false,
+      isSetupComplete: json['isSetupComplete'] as bool? ?? false,
+      semesterStartDate: semesterStart,
+    );
   }
 }
 
@@ -92,7 +75,7 @@ class StoredTimetable {
   final List<Lecture> lectures;
   final bool isDarkMode;
   final bool isSetupComplete;
-
+  final DateTime? semesterStartDate;
   StoredTimetable({
     required this.role,
     required this.days,
@@ -101,5 +84,6 @@ class StoredTimetable {
     required this.lectures,
     required this.isDarkMode,
     required this.isSetupComplete,
+    this.semesterStartDate,
   });
 }

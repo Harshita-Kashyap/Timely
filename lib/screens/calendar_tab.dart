@@ -3,18 +3,40 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+import '../models/exam.dart';
 import '../models/subject.dart';
 import '../models/timeslot.dart';
+import '../providers/exam_provider.dart';
 import '../providers/holiday_provider.dart';
+import '../providers/settings_provider.dart';
+import '../providers/override_provider.dart';
+import '../providers/notes_provider.dart';
 import '../providers/timetable_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_key.dart';
 import '../utils/schedule_lookup.dart';
+import '../widgets/day_changes.dart';
+import 'daily_notes_screen.dart';
 
 /// Body-only version of what used to be CalendarScreen. RootShell supplies
 /// the Scaffold/AppBar/FAB; this widget also exposes the currently
 /// selected day upward via [onSelectedDayChanged] so RootShell's FAB
 /// ("Mark holiday") knows which day to act on.
+///
+/// Roadmap item #7 asked whether this screen earns its place next to Home
+/// and the full Timetable, since all three can show "what classes happen
+/// on a given day." Answer: yes, for two reasons neither of the others
+/// covers —
+///  1. **Holiday management** lives only here (marking/unmarking a date or
+///     range as a holiday). Nothing else in the app can do this.
+///  2. **Arbitrary-date browsing** across the whole year (a month-grid
+///     jump to, say, next month) is a different task from Home's
+///     "just today" or the Timetable's "the recurring weekly template" —
+///     this is the only screen answering "what's on such-and-such date."
+/// The per-day lecture list below the calendar intentionally reuses the
+/// same tile look as Home's Today list and the Attendance screen — that's
+/// deliberate visual consistency for "a list of today's/that day's
+/// lectures," not accidental duplication of a whole screen's purpose.
 class CalendarTab extends StatefulWidget {
   final void Function(DateTime day)? onSelectedDayChanged;
 
@@ -47,12 +69,16 @@ class CalendarTabState extends State<CalendarTab> {
   Widget build(BuildContext context) {
     final provider = context.watch<TimetableProvider>();
     final holidays = context.watch<HolidayProvider>();
+    final notes = context.watch<NotesProvider>();
+    final exams = context.watch<ExamProvider>();
+    final overrides = context.watch<OverrideProvider>();
     final scheme = Theme.of(context).colorScheme;
 
     final selectedKey = dateKey(selectedDay);
     final selectedIsHoliday = holidays.isHoliday(selectedKey);
     final selectedHolidayLabel = holidays.holidayFor(selectedKey)?.label;
-    final entries = entriesForDate(provider, selectedDay, isHoliday: selectedIsHoliday);
+    final entries = entriesForDate(provider, selectedDay, isHoliday: selectedIsHoliday, overrides: overrides);
+    final selectedDayNoteCount = notes.notesForDate(selectedKey).length;
 
     return Column(
       children: [
@@ -75,6 +101,7 @@ class CalendarTabState extends State<CalendarTab> {
               provider,
               day,
               isHoliday: holidays.isHoliday(dateKey(day)),
+              overrides: overrides,
             ),
             onDaySelected: (selected, focused) {
               setState(() {
@@ -85,11 +112,28 @@ class CalendarTabState extends State<CalendarTab> {
             },
             onFormatChanged: (format) => setState(() => _format = format),
             onPageChanged: (focused) => _focusedDay = focused,
-            startingDayOfWeek: StartingDayOfWeek.monday,
-            headerStyle: const HeaderStyle(
+            startingDayOfWeek: context.select<SettingsProvider, bool>((s) => s.weekStartsOnSunday)
+                ? StartingDayOfWeek.sunday
+                : StartingDayOfWeek.monday,
+            daysOfWeekHeight: 28,
+            daysOfWeekStyle: DaysOfWeekStyle(
+              weekdayStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.outline,
+              ),
+              weekendStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.outline,
+              ),
+            ),
+            headerStyle: HeaderStyle(
               formatButtonShowsNext: false,
               titleCentered: true,
-              formatButtonDecoration: BoxDecoration(),
+              formatButtonDecoration: const BoxDecoration(),
+              titleTextStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              headerPadding: const EdgeInsets.symmetric(vertical: 8),
             ),
             calendarStyle: CalendarStyle(
               outsideDaysVisible: false,
@@ -109,18 +153,50 @@ class CalendarTabState extends State<CalendarTab> {
             ),
             calendarBuilders: CalendarBuilders(
               // Holiday dates get a distinct look (soft orange fill) laid
-              // under the default cell content, rather than replacing it
-              // outright — today/selected decorations still show through.
+              // under the default cell content; days with notes/deadlines
+              // get a small dot in the corner. Both are additive over the
+              // default cell rather than replacing it, so today/selected
+              // decorations still show through.
               defaultBuilder: (context, day, focusedDay) {
-                if (!holidays.isHoliday(dateKey(day))) return null;
-                return Container(
-                  margin: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withValues(alpha: 0.18),
-                    shape: BoxShape.circle,
-                  ),
+                final isHoliday = holidays.isHoliday(dateKey(day));
+                final hasNotes = notes.hasNotes(dateKey(day));
+                final hasExam = exams.examsOn(day).isNotEmpty;
+                if (!isHoliday && !hasNotes && !hasExam) return null;
+
+                return Stack(
                   alignment: Alignment.center,
-                  child: Text('${day.day}'),
+                  children: [
+                    Container(
+                      margin: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: isHoliday
+                            ? Colors.orange.withValues(alpha: 0.18)
+                            : Colors.transparent,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${day.day}',
+                        style: hasExam
+                            ? TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                                fontWeight: FontWeight.w800)
+                            : null,
+                      ),
+                    ),
+                    if (hasNotes)
+                      Positioned(
+                        bottom: 6,
+                        child: Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: scheme.tertiary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
                 );
               },
             ),
@@ -147,6 +223,28 @@ class CalendarTabState extends State<CalendarTab> {
                     foregroundColor: Colors.orange.shade800,
                   ),
                 ),
+              TextButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DailyNotesScreen(date: selectedDay)),
+                ),
+                icon: Badge(
+                  isLabelVisible: selectedDayNoteCount > 0,
+                  label: Text('$selectedDayNoteCount'),
+                  child: const Icon(Icons.sticky_note_2_outlined, size: 18),
+                ),
+                label: const Text("Notes"),
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+          child: Column(
+            children: [
+              DayChangesStrip(date: selectedDay),
+              for (final e in exams.examsOn(selectedDay)) _ExamStrip(exam: e),
             ],
           ),
         ),
@@ -166,7 +264,7 @@ class CalendarTabState extends State<CalendarTab> {
                         AppSpace.lg, 0, AppSpace.lg, AppSpace.lg,
                       ),
                       itemCount: entries.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: AppSpace.sm),
+                      separatorBuilder: (_, _) => const SizedBox(height: AppSpace.sm),
                       itemBuilder: (context, i) {
                         final (slot, subject) = entries[i];
                         return Container(
@@ -241,6 +339,40 @@ class _HolidayBanner extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+class _ExamStrip extends StatelessWidget {
+  final Exam exam;
+  const _ExamStrip({required this.exam});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: AppSpace.sm),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
+      decoration: BoxDecoration(
+        color: scheme.error.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.assignment_outlined, size: 18, color: scheme.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${exam.type.label} · ${exam.title}'
+              '${exam.timeLabel == null ? '' : ' · ${exam.timeLabel}'}'
+              '${exam.venue == null ? '' : ' · ${exam.venue}'}',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }

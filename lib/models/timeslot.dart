@@ -28,6 +28,11 @@ class TimeSlot implements Comparable<TimeSlot> {
     return "${_format(startTime)} - ${_format(endTime)}";
   }
 
+  /// Just the start time (e.g. "9:00 AM"), used in the grid's time column
+  /// where showing the full "9:00 AM - 10:00 AM" range wrapped onto five
+  /// lines was unreadable in the narrow column.
+  String get formattedStartTime => _format(startTime);
+
   String _format(TimeOfDay time) {
     final hour = time.hourOfPeriod == 0 ? 12 : time.hourOfPeriod;
     final minute = time.minute.toString().padLeft(2, '0');

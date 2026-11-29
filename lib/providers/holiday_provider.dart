@@ -1,14 +1,8 @@
 import 'package:flutter/material.dart';
-
 import '../models/holiday.dart';
 import '../services/holiday_storage_service.dart';
 import '../utils/date_key.dart';
 
-/// Kept separate from TimetableProvider/AttendanceProvider for the same
-/// reason as the rest of this app's data: holidays are date-specific facts
-/// ("Oct 20 is off"), not part of the recurring weekly template, so they
-/// don't belong on the grid — only on date-aware screens (Calendar,
-/// Attendance).
 class HolidayProvider extends ChangeNotifier {
   List<Holiday> _holidays = [];
   bool isLoaded = false;
@@ -24,10 +18,6 @@ class HolidayProvider extends ChangeNotifier {
     HolidayStorageService.save(_holidays);
   }
 
-  /// -----------------------------
-  /// READ
-  /// -----------------------------
-
   bool isHoliday(String key) => _holidays.any((h) => h.dateKey == key);
 
   Holiday? holidayFor(String key) {
@@ -39,21 +29,8 @@ class HolidayProvider extends ChangeNotifier {
 
   List<Holiday> get all => List.unmodifiable(_holidays);
 
-  /// -----------------------------
-  /// WRITE
-  /// -----------------------------
-
-  void markDay(DateTime date, {String? label}) {
-    final key = dateKey(date);
-    _holidays.removeWhere((h) => h.dateKey == key);
-    _holidays.add(Holiday(dateKey: key, label: label?.trim().isEmpty ?? true ? null : label!.trim()));
-    _commit();
-  }
-
-  /// Inclusive of both [start] and [end]; order doesn't matter, this
-  /// normalizes it. Capped at 366 days as a sanity guard against an
-  /// accidental multi-year range picker selection.
-  void markRange(DateTime start, DateTime end, {String? label}) {
+  /// Inclusive, order-insensitive list of date keys (capped at 366 days).
+  static List<String> keysBetween(DateTime start, DateTime end) {
     var from = DateTime(start.year, start.month, start.day);
     var to = DateTime(end.year, end.month, end.day);
     if (from.isAfter(to)) {
@@ -61,20 +38,39 @@ class HolidayProvider extends ChangeNotifier {
       from = to;
       to = tmp;
     }
-
-    final cleanLabel = label?.trim().isEmpty ?? true ? null : label!.trim();
-
+    final keys = <String>[];
     var current = from;
-    var daysAdded = 0;
-    while (!current.isAfter(to) && daysAdded < 366) {
-      final key = dateKey(current);
-      _holidays.removeWhere((h) => h.dateKey == key);
-      _holidays.add(Holiday(dateKey: key, label: cleanLabel));
-      current = current.add(const Duration(days: 1));
-      daysAdded++;
+    while (!current.isAfter(to) && keys.length < 366) {
+      keys.add(dateKey(current));
+      current = DateTime(current.year, current.month, current.day + 1);
     }
+    return keys;
+  }
 
+  static String? _clean(String? label) {
+    final t = label?.trim();
+    return (t == null || t.isEmpty) ? null : t;
+  }
+
+  /// Returns the key that was marked.
+  String markDay(DateTime date, {String? label}) {
+    final key = dateKey(date);
+    _holidays.removeWhere((h) => h.dateKey == key);
+    _holidays.add(Holiday(dateKey: key, label: _clean(label)));
     _commit();
+    return key;
+  }
+
+  /// Returns the keys that were marked.
+  List<String> markRange(DateTime start, DateTime end, {String? label}) {
+    final keys = keysBetween(start, end);
+    final clean = _clean(label);
+    _holidays.removeWhere((h) => keys.contains(h.dateKey));
+    for (final k in keys) {
+      _holidays.add(Holiday(dateKey: k, label: clean));
+    }
+    _commit();
+    return keys;
   }
 
   void unmark(DateTime date) {

@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 // The app import is omitted in tests when the package main.dart may not exist.
 // Provide a minimal MyApp here for the widget test.
 class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
+  const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +25,7 @@ class MyApp extends StatelessWidget {
 }
 
 class Counter extends StatefulWidget {
-  const Counter({Key? key}) : super(key: key);
+  const Counter({super.key});
 
   @override
   State<Counter> createState() => _CounterState();

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../providers/override_provider.dart';
 import '../providers/timetable_provider.dart';
+import '../utils/schedule_lookup.dart';
 import '../models/subject.dart';
-import '../models/lecture.dart';
 import '../models/timeslot.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_key.dart';
@@ -15,7 +16,9 @@ class NextLectureCard extends StatelessWidget {
   /// widget still works standalone if a caller doesn't care about holidays.
   final bool Function(String dateKey)? isHoliday;
 
-  const NextLectureCard({super.key, required this.provider, this.isHoliday});
+  final OverrideProvider? overrides;
+
+  const NextLectureCard({super.key, required this.provider, this.isHoliday, this.overrides});
 
   @override
   Widget build(BuildContext context) {
@@ -26,38 +29,25 @@ class NextLectureCard extends StatelessWidget {
     TimeSlot? nextSlot;
     DateTime? lectureDate;
 
-    final currentSlot = provider.getCurrentSlot();
-
-    for (int offset = 0; offset < 7; offset++) {
-      final checkingDate = now.add(Duration(days: offset));
-
-      if (isHoliday?.call(dateKey(checkingDate)) ?? false) continue;
-
-      // DateTime.weekday (Mon=1..Sun=7) is locale-independent, unlike
-      // matching against an English weekday name string.
-      final weekDay = WeekDay.values[checkingDate.weekday - 1];
-
-      if (!provider.days.contains(weekDay)) continue;
-
-      int startIndex = 0;
-      if (offset == 0 && currentSlot != null) {
-        startIndex = provider.slots.indexWhere((s) => s.id == currentSlot.id) + 1;
+    // Today's lectures that have not started yet + the next 7 days. (The old
+    // loop could report a lecture that had already ended earlier today, and
+    // ignored cancelled / replaced / extra classes.)
+    for (int offset = 0; offset <= 7 && nextSubject == null; offset++) {
+      final d = DateTime(now.year, now.month, now.day + offset);
+      final entries = entriesForDate(
+        provider,
+        d,
+        isHoliday: isHoliday?.call(dateKey(d)) ?? false,
+        overrides: overrides,
+      );
+      for (final (slot, subject) in entries) {
+        final start = DateTime(d.year, d.month, d.day, slot.startTime.hour, slot.startTime.minute);
+        if (offset == 0 && !start.isAfter(now)) continue;
+        nextSubject = subject;
+        nextSlot = slot;
+        lectureDate = d;
+        break;
       }
-
-      for (int i = startIndex; i < provider.slots.length; i++) {
-        final slot = provider.slots[i];
-        if (slot.isBreak) continue;
-
-        final subject = provider.getSubjectAt(weekDay, slot.id);
-        if (subject != null) {
-          nextSubject = subject;
-          nextSlot = slot;
-          lectureDate = checkingDate;
-          break;
-        }
-      }
-
-      if (nextSubject != null) break;
     }
 
     if (nextSubject == null || nextSlot == null || lectureDate == null) {

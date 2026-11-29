@@ -2,6 +2,14 @@ import 'lecture.dart';
 
 enum UserRole { student, teacher }
 
+/// Whether a subject has theory sessions, practical/lab sessions, or both.
+/// Replaces the old single [LectureType] on Subject: a subject that runs
+/// both kinds of session no longer has to be split into two duplicate
+/// subjects with the same name. When a subject is [both], individual
+/// occurrences on the grid each carry their own [LectureType] (see
+/// [Lecture.occurrenceType]) to say which kind that particular session is.
+enum SubjectType { theory, practical, both }
+
 /// A subject/course, created once and then assigned to one or more grid
 /// cells (day+slot). This is the "subject-first" model: instead of typing
 /// a subject name into each cell separately, you describe the subject once
@@ -13,7 +21,7 @@ enum UserRole { student, teacher }
 class Subject {
   final String id;
   final String name;
-  final LectureType type;
+  final SubjectType subjectType;
   final String? section; // e.g. "3rd Year CSE - B" (teacher use)
   final String? roomOrLabNo; // e.g. "Room 204" or "Lab 3"
 
@@ -25,7 +33,7 @@ class Subject {
   const Subject({
     required this.id,
     required this.name,
-    required this.type,
+    required this.subjectType,
     required this.colorIndex,
     this.section,
     this.roomOrLabNo,
@@ -33,7 +41,7 @@ class Subject {
 
   Subject copyWith({
     String? name,
-    LectureType? type,
+    SubjectType? subjectType,
     String? section,
     String? roomOrLabNo,
     bool clearSection = false,
@@ -42,7 +50,7 @@ class Subject {
     return Subject(
       id: id,
       name: name ?? this.name,
-      type: type ?? this.type,
+      subjectType: subjectType ?? this.subjectType,
       colorIndex: colorIndex,
       section: clearSection ? null : (section ?? this.section),
       roomOrLabNo: clearRoom ? null : (roomOrLabNo ?? this.roomOrLabNo),
@@ -53,7 +61,7 @@ class Subject {
     return {
       'id': id,
       'name': name,
-      'type': type.name,
+      'subjectType': subjectType.name,
       'section': section,
       'roomOrLabNo': roomOrLabNo,
       'colorIndex': colorIndex,
@@ -64,10 +72,26 @@ class Subject {
     return Subject(
       id: json['id'],
       name: json['name'],
-      type: LectureType.values.firstWhere((e) => e.name == json['type']),
+      subjectType: _parseSubjectType(json),
       section: json['section'],
       roomOrLabNo: json['roomOrLabNo'],
       colorIndex: json['colorIndex'] ?? 0,
     );
+  }
+
+  /// Reads the new `subjectType` field when present. Falls back to the old
+  /// `type` field (`lecture`/`lab`, from before "Both" subjects existed) so
+  /// subjects saved by earlier app versions still load correctly:
+  /// `lecture` -> [theory], `lab` -> [practical].
+  static SubjectType _parseSubjectType(Map<String, dynamic> json) {
+    final raw = json['subjectType'] as String?;
+    if (raw != null) {
+      return SubjectType.values.firstWhere(
+        (e) => e.name == raw,
+        orElse: () => SubjectType.theory,
+      );
+    }
+    final legacy = json['type'] as String?;
+    return legacy == 'lab' ? SubjectType.practical : SubjectType.theory;
   }
 }

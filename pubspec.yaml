@@ -37,6 +37,11 @@ dependencies:
   # MissingPluginException on newer Flutter/Android toolchains.
   flutter_timezone: ^5.1.0
 
+  share_plus: ^10.1.4
+  file_picker: ^8.1.6
+  url_launcher: ^6.3.1
+  excel: ^4.0.6
+
 
 dev_dependencies:
   flutter_test:

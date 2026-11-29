@@ -7,6 +7,7 @@ import '../models/subject.dart';
 import '../models/scheduled_lecture.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/cell_key.dart';
 
 const _uuid = Uuid();
 
@@ -54,6 +55,12 @@ class TimetableProvider extends ChangeNotifier {
   bool isDarkMode = false;
   bool isSetupComplete = false;
 
+  /// When the current semester began, if the user set one (asked as an
+  /// optional field on the wizard's final step). Used to bound the date
+  /// picker on the attendance screen so people can't wander into dates
+  /// before the timetable existed — see roadmap item #6.
+  DateTime? semesterStartDate;
+
   /// True once persisted state (or the lack of it) has been loaded.
   bool isLoaded = false;
 
@@ -72,10 +79,60 @@ class TimetableProvider extends ChangeNotifier {
       lectures = stored.lectures;
       isDarkMode = stored.isDarkMode;
       isSetupComplete = stored.isSetupComplete;
+      semesterStartDate = stored.semesterStartDate;
     }
+
+    _sanitize();
+    _backfillOccurrenceTypes();
 
     isLoaded = true;
     notifyListeners();
+  }
+
+  /// Data saved before "Both" subjects existed has no per-lecture
+  /// `occurrenceType` (it defaults to [LectureType.lecture] on parse). For
+  /// a subject that was practical-only, every one of its occurrences was
+  /// actually a lab session — fix those up so old data still renders and
+  /// notifies correctly. `both` subjects can't appear in pre-migration data
+  /// since that type didn't exist yet, so nothing to backfill there.
+  /// Drops lectures that point at a missing day/slot/subject and duplicate
+  /// cells, so a half-migrated state can never show ghosts.
+  void _sanitize() {
+    final slotIds = slots.map((s) => s.id).toSet();
+    final subjectIds = subjects.map((s) => s.id).toSet();
+    final seen = <String>{};
+    lectures.removeWhere((l) {
+      if (!days.contains(l.day) ||
+          !slotIds.contains(l.slotId) ||
+          !subjectIds.contains(l.subjectId)) {
+        return true;
+      }
+      return !seen.add(cellKey(l.day, l.slotId));
+    });
+  }
+
+  /// True if [start]-[end] overlaps another slot (ignoring [excludeId]).
+  bool slotOverlaps(TimeOfDay start, TimeOfDay end, {String? excludeId}) {
+    final s = start.hour * 60 + start.minute;
+    final e = end.hour * 60 + end.minute;
+    for (final o in slots) {
+      if (o.id == excludeId) continue;
+      final os = o.startTime.hour * 60 + o.startTime.minute;
+      final oe = o.endTime.hour * 60 + o.endTime.minute;
+      if (s < oe && os < e) return true;
+    }
+    return false;
+  }
+
+  void _backfillOccurrenceTypes() {
+    for (var i = 0; i < lectures.length; i++) {
+      final lecture = lectures[i];
+      final subject = getSubject(lecture.subjectId);
+      if (subject?.subjectType == SubjectType.practical &&
+          lecture.occurrenceType != LectureType.lab) {
+        lectures[i] = lecture.copyWith(occurrenceType: LectureType.lab);
+      }
+    }
   }
 
   Future<void> _persist() {
@@ -87,7 +144,13 @@ class TimetableProvider extends ChangeNotifier {
       lectures: lectures,
       isDarkMode: isDarkMode,
       isSetupComplete: isSetupComplete,
+      semesterStartDate: semesterStartDate,
     );
+  }
+
+  void setSemesterStartDate(DateTime? date) {
+    semesterStartDate = date;
+    _commit();
   }
 
   /// Every mutation goes through this single chokepoint so nothing can
@@ -122,14 +185,14 @@ class TimetableProvider extends ChangeNotifier {
   /// immediately assign it to the cells the user picks next.
   Subject createSubject({
     required String name,
-    required LectureType type,
+    required SubjectType subjectType,
     String? section,
     String? roomOrLabNo,
   }) {
     final subject = Subject(
       id: _uuid.v4(),
       name: name.trim(),
-      type: type,
+      subjectType: subjectType,
       section: (section?.trim().isEmpty ?? true) ? null : section!.trim(),
       roomOrLabNo:
           (roomOrLabNo?.trim().isEmpty ?? true) ? null : roomOrLabNo!.trim(),
@@ -143,7 +206,7 @@ class TimetableProvider extends ChangeNotifier {
   void updateSubject(
     String id, {
     required String name,
-    required LectureType type,
+    required SubjectType subjectType,
     String? section,
     String? roomOrLabNo,
   }) {
@@ -152,12 +215,27 @@ class TimetableProvider extends ChangeNotifier {
 
     subjects[index] = subjects[index].copyWith(
       name: name.trim(),
-      type: type,
+      subjectType: subjectType,
       section: section?.trim(),
       roomOrLabNo: roomOrLabNo?.trim(),
       clearSection: section == null || section.trim().isEmpty,
       clearRoom: roomOrLabNo == null || roomOrLabNo.trim().isEmpty,
     );
+
+    // If the subject switched away from `both`, every existing occurrence
+    // must collapse to the single remaining type — otherwise a leftover
+    // lab occurrence could survive on a now theory-only subject.
+    if (subjectType != SubjectType.both) {
+      final forcedType =
+          subjectType == SubjectType.practical ? LectureType.lab : LectureType.lecture;
+      for (var i = 0; i < lectures.length; i++) {
+        if (lectures[i].subjectId == id &&
+            lectures[i].occurrenceType != forcedType) {
+          lectures[i] = lectures[i].copyWith(occurrenceType: forcedType);
+        }
+      }
+    }
+
     _commit();
   }
 
@@ -185,30 +263,82 @@ class TimetableProvider extends ChangeNotifier {
     return getSubject(lecture.subjectId);
   }
 
+  /// The occurrence type (theory/lab) of whatever's placed at (day, slotId),
+  /// or null if the cell is empty. Only meaningfully varies from the
+  /// subject's own type for a `SubjectType.both` subject.
+  LectureType? getOccurrenceTypeAt(WeekDay day, String slotId) {
+    return _lectureAt(day, slotId)?.occurrenceType;
+  }
+
   /// Assigns [subjectId] to occur at (day, slotId), replacing whatever was
   /// there before (a cell holds at most one subject at a time).
-  void assignSubject(WeekDay day, String slotId, String subjectId) {
+  ///
+  /// [occurrenceType] only matters for a `SubjectType.both` subject; for
+  /// theory-only/practical-only subjects it's ignored and the subject's own
+  /// single type is used instead, so callers assigning those subjects don't
+  /// need to work out a type first.
+  void assignSubject(
+    WeekDay day,
+    String slotId,
+    String subjectId, {
+    LectureType? occurrenceType,
+  }) {
+    final subject = getSubject(subjectId);
+    final resolvedType = _resolvedOccurrenceType(subject, occurrenceType);
+
     lectures.removeWhere((l) => l.day == day && l.slotId == slotId);
     lectures.add(
-      Lecture(id: _uuid.v4(), subjectId: subjectId, day: day, slotId: slotId),
+      Lecture(
+        id: _uuid.v4(),
+        subjectId: subjectId,
+        day: day,
+        slotId: slotId,
+        occurrenceType: resolvedType,
+      ),
     );
     _commit();
   }
 
   /// Batch version used by the cell-picker in AddSubjectScreen: applies a
   /// full add/remove diff in one notifyListeners()/save() instead of one
-  /// per cell.
-  void setSubjectCells(String subjectId, Set<String> keys) {
+  /// per cell. [cells] maps a `cellKey()` string to the occurrence type for
+  /// that cell (ignored for non-`both` subjects, same as [assignSubject]).
+  void setSubjectCells(String subjectId, Map<String, LectureType> cells) {
+    final subject = getSubject(subjectId);
+
     lectures.removeWhere((l) => l.subjectId == subjectId);
-    for (final key in keys) {
-      final parts = key.split('|');
+    for (final entry in cells.entries) {
+      final parts = entry.key.split('|');
       final day = WeekDay.values.firstWhere((d) => d.name == parts[0]);
       final slotId = parts[1];
       lectures.add(
-        Lecture(id: _uuid.v4(), subjectId: subjectId, day: day, slotId: slotId),
+        Lecture(
+          id: _uuid.v4(),
+          subjectId: subjectId,
+          day: day,
+          slotId: slotId,
+          occurrenceType: _resolvedOccurrenceType(subject, entry.value),
+        ),
       );
     }
     _commit();
+  }
+
+  /// A subject that isn't `both` has exactly one valid occurrence type, so
+  /// its own type always wins over whatever the caller passed in.
+  LectureType _resolvedOccurrenceType(
+    Subject? subject,
+    LectureType? requested,
+  ) {
+    switch (subject?.subjectType) {
+      case SubjectType.theory:
+        return LectureType.lecture;
+      case SubjectType.practical:
+        return LectureType.lab;
+      case SubjectType.both:
+      case null:
+        return requested ?? LectureType.lecture;
+    }
   }
 
   void clearCell(WeekDay day, String slotId) {
@@ -311,9 +441,18 @@ class TimetableProvider extends ChangeNotifier {
     for (final day in days) {
       for (final slot in slots) {
         if (slot.isBreak) continue;
-        final subject = getSubjectAt(day, slot.id);
+        final lecture = _lectureAt(day, slot.id);
+        if (lecture == null) continue;
+        final subject = getSubject(lecture.subjectId);
         if (subject == null) continue;
-        result.add(ScheduledLecture(day: day, slot: slot, subject: subject));
+        result.add(
+          ScheduledLecture(
+            day: day,
+            slot: slot,
+            subject: subject,
+            occurrenceType: lecture.occurrenceType,
+          ),
+        );
       }
     }
     return result;
@@ -346,6 +485,9 @@ class TimetableProvider extends ChangeNotifier {
     role = selectedRole;
     days = selectedDays;
     slots.clear();
+    // Old lectures reference old slot ids (ids like slot_0 get reused), so
+    // they would silently land on different times. Start the grid clean.
+    lectures.clear();
     // Deliberately not clearing subjects/lectures: re-running the wizard
     // (via the "wand" shortcut) to change days/times shouldn't wipe out
     // subjects someone already set up.

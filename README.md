@@ -1,42 +1,46 @@
 # Timely
 
-An offline class companion for **students, teachers and CRs (class representatives)**, built with Flutter.
-It knows your timetable, tells you if you can skip a class, reminds you before you walk in, and lets a CR
-or teacher mark and share attendance in seconds.
+An offline college companion for **students, teachers, and CRs (class representatives)**, built with Flutter.
 
-Timely is a **helper beside your college ERP**, not a replacement: it prepares, checks and speeds up what you do there.
-No account, no ads, no tracking. All data stays on the phone.
+Know your timetable, check whether you can skip a class, get reminders before lectures, and manage or share attendance in seconds.
 
-## What it does
+Timely is a **helper alongside your college ERP, not a replacement**. It helps you prepare, check, and speed up everyday academic tasks. No account, no ads, no tracking. All data stays on your phone.
 
-**Everyone**
-- Weekly timetable with a setup wizard, colours, holidays and a "next lecture" card
-- Lecture reminders (skip holidays and cancelled classes), including room and section
-- One-off changes: cancel, swap or substitute, extra class
-- Calendar with holidays and exams
-- Backup and restore (share a `.json` file or copy as text)
-- Light and dark theme ("Ink & Indigo"), animations and haptics, scales to small phones and tablets
+## Features
 
-**Students**
-- Attendance per lecture, with a weighted overall percentage and a target you can change (default 75%)
-- "Can skip N / attend next N" advice per subject
-- **Plan bunks:** pick future classes to skip and see the projected percentage
-- **Check with ERP:** compare your numbers with the portal's
-- Exams (midterm, internal, external, main) with countdown and reminders
-- Notes, deadlines and syllabus progress
+### Everyone
+- Weekly timetable with setup wizard, custom colours, holidays, and a next-lecture card
+- Lecture reminders that account for holidays and cancelled classes, including room and section details
+- One-off timetable changes: cancellations, swaps, substitutions, and extra classes
+- Calendar for holidays and exams
+- Backup and restore using `.json` files or copied text
+- Light and dark themes (Ink & Indigo), animations, and haptics
+- Responsive layouts for small phones and tablets
 
-**CR tools** (students: menu, then CR tools)
-- Class roster with lab batches, paste a list to add students
-- Whole-class or batch roll call: tap, or type `5, 12, 31-33`
-- Share to WhatsApp (absentees, roll numbers, presentees or full list), defaulters report
-- Export attendance as CSV, Excel or text; share tomorrow's schedule with changes, or the exam schedule
+### Students
+- Lecture-wise attendance with weighted overall percentage and customizable attendance target (75% by default)
+- **Bunk calculator:** see how many classes you can skip or need to attend next for each subject
+- **Plan bunks:** select future classes to skip and preview projected attendance
+- **Check with ERP:** compare locally calculated attendance with your college portal
+- Exam tracking for midterms, internals, externals, and main exams, with countdowns and reminders
+- Notes, deadlines, and syllabus progress tracking
 
-**Teachers**
-- Class register (same roster and roll call, with history and reports)
-- Per-lecture notes: uploaded to ERP, saved in Excel, sent to someone, event, topic covered, substitution
-- "To upload to ERP" list
+### CR Tools
+*Available through Menu → CR Tools.*
 
-## Run
+- Class roster management with lab batches and bulk student addition
+- Whole-class or batch-wise roll calls using taps or roll-number input (e.g. `5, 12, 31-33`)
+- Share attendance through WhatsApp: absentees, roll numbers, presentees, or complete lists
+- Generate defaulter reports
+- Export attendance as CSV, Excel, or text
+- Share upcoming schedules with timetable changes and exam schedules
+
+### Teachers
+- Class register with roster management, roll calls, history, and reports
+- Per-lecture notes covering ERP uploads, Excel records, sharing, events, topics covered, and substitutions
+- Dedicated **To Upload to ERP** list for pending records
+
+## Getting Started
 
 ```bash
 flutter pub get
@@ -45,22 +49,29 @@ flutter test
 flutter run
 ```
 
-Notes:
-- Android: use the provided `AndroidManifest.xml` (it has the scheduled-notification receiver and the `https` query WhatsApp sharing needs). Desugaring must be enabled.
-- If `FadeForwardsPageTransitionsBuilder` is unknown on your Flutter version, replace it with `ZoomPageTransitionsBuilder()` in `app_theme.dart`.
-- `USE_EXACT_ALARM` can be restricted on the Play Store. If rejected, drop it and keep `SCHEDULE_EXACT_ALARM`.
-- Main packages: `provider`, `flutter_local_notifications`, `timezone`, `share_plus`, `file_picker`, `url_launcher`, `excel`.
+## Android Setup Notes
 
-## Where things are
+- Use the provided `AndroidManifest.xml`, which includes the scheduled-notification receiver and the `https` query required for WhatsApp sharing.
+- Android desugaring must be enabled.
+- If `FadeForwardsPageTransitionsBuilder` is unavailable in your Flutter version, replace it with `ZoomPageTransitionsBuilder()` in `app_theme.dart`.
+- `USE_EXACT_ALARM` may be restricted by Google Play. If rejected, remove it and retain `SCHEDULE_EXACT_ALARM`.
 
-- `models/`, `providers/`, `services/`: data, state and storage. Storage keeps a `<key>_corrupt_backup` copy if data cannot be read.
-- `screens/`, `screens/cr/`, `widgets/`: UI. `widgets/premium.dart` holds `Pressable`, `SkeletonBox`, `EmptyState`.
-- `test/`: 142 unit tests (not yet run, see status).
+## Main Packages
 
-## Docs
+`provider`, `flutter_local_notifications`, `timezone`, `share_plus`, `file_picker`, `url_launcher`, `excel`.
 
-| File | What it is |
+## Project Structure
+
+- `models/`, `providers/`, `services/` — data models, state management, and storage.
+- Storage maintains a `<key>_corrupt_backup` copy if data cannot be read.
+- `screens/`, `screens/cr/`, `widgets/` — application UI and components.
+- `widgets/premium.dart` — reusable `Pressable`, `SkeletonBox`, and `EmptyState` widgets.
+- `test/` — unit tests (142 tests; execution status should be verified).
+
+## Documentation
+
+| Document | Description |
 |---|---|
-| `PROJECT_STATUS.md` | Current state and what to do next. Start here |
-| `tracker.md` | Full work log: fixes, features, UX, tests, backlog |
-| `MARKET_ANALYSIS_AND_PREMIUM_PLAN.md` | Competitor research, positioning and the design system |
+| [Project Status](PROJECT_STATUS.md) | Current development status and next steps. Start here. |
+| [Development Tracker](tracker.md) | Detailed work log covering fixes, features, UX, tests, and backlog. |
+| [Market Analysis & Premium Plan](MARKET_ANALYSIS_AND_PREMIUM_PLAN.md) | Competitor research, product positioning, and design system. |

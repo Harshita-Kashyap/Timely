@@ -72,6 +72,6 @@ flutter run
 
 | Document | Description |
 |---|---|
-| [Project Status](PROJECT_STATUS.md) | Current development status and next steps. Start here. |
-| [Development Tracker](tracker.md) | Detailed work log covering fixes, features, UX, tests, and backlog. |
-| [Market Analysis & Premium Plan](MARKET_ANALYSIS_AND_PREMIUM_PLAN.md) | Competitor research, product positioning, and design system. |
+| [Project Status](docs/PROJECT_STATUS.md) | Current development status and next steps. Start here. |
+| [Development Tracker](docs/tracker.md) | Detailed work log covering fixes, features, UX, tests, and backlog. |
+| [Market Analysis & Premium Plan](docs/MARKET_ANALYSIS_AND_PREMIUM_PLAN.md) | Competitor research, product positioning, and design system. |
